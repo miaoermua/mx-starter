@@ -19,7 +19,7 @@
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@mx-space/api-client": "4.4.0",
+    "@mx-space/api-client": "6.0.0",
     "marked": "^12.0.0",
     "next": "^16.4.6",
     "prismjs": "1.21.0",
