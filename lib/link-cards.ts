@@ -1,11 +1,12 @@
 /**
- * 链接卡片（LinkCard）脚注解析与 SSR 预取 —— 【脚手架自带：kami 扩展移植，可整组移除】
+ * 链接卡片（LinkCard）脚注解析与 SSR 预取 —— 【脚手架自带：通用形态，可整组移除】
  *
- * kami 扩展能力移植：把 markdown 脚注引用渲染成链接卡片。
- * 语法与 kami 对齐（KamiMarkdown）：
+ * 把 markdown 脚注引用渲染成链接卡片（语法参考 kami 生态的约定独立实现）：
  *   定义：[^N]: <url>     同站 notes/{nid}、posts/{分类}/{slug} 走 self；其他 http/https 走 external
  *   引用：正文中的 [^N]   渲染成卡片（gh 源仅支持 <LinkCard source="gh"> 手动用法，脚注不自动识别）
  *
+ * 通用形态：self 卡走 lib/api 的数据方法，external 卡走 lib/link-preview 的
+ * og 抓取，gh 卡直连 GitHub 公共 API；不接 core 的 enrichment 服务。
  * 脚手架默认正文链接是普通 <a>，此能力为可选扩展。
  */
 

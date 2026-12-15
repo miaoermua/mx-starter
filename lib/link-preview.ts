@@ -1,11 +1,13 @@
 /**
- * 外链 metadata 抓取核心 —— 【脚手架自带：kami 扩展移植，可整组移除】
+ * 外链 metadata 抓取核心 —— 【脚手架自带：通用形态，可整组移除】
  *
- * kami 扩展能力移植：为 LinkCard 外链卡片抓取目标页 Open Graph 信息。
- * 逻辑平移自 my-kami/src/pages/api/link-preview.tsx（SSRF 防护 + og 解析 + 5s 超时），
- * 改为独立模块以便 SSR 预取（lib/link-cards.ts）与 API 路由（app/api/link-preview/route.ts）共用。
+ * 为 LinkCard 外链卡片抓取目标页 Open Graph 信息：SSRF 防护（主机/IP 黑名单）
+ * + og/twitter meta 解析 + 5s 超时。逻辑参考 kami 的 link-preview 行为独立重写，
+ * 不依赖 kami 源码；SSR 预取（lib/link-cards.ts）与 API 路由
+ * （app/api/link-preview/route.ts）共用本模块。
  *
- * 脚手架默认正文链接是普通 <a>，此能力为可选扩展。
+ * 通用形态：只做「URL → og 元数据」，不做任何 enrichment（core 的链接增强
+ * 服务不接进脚手架）。脚手架默认正文链接是普通 <a>，此能力为可选扩展。
  */
 
 const BLOCKED_HOSTNAMES = new Set(['localhost', '0.0.0.0', '::1'])
@@ -27,12 +29,11 @@ export type LinkPreviewResult = {
 }
 
 export class LinkPreviewError extends Error {
-  constructor(
-    message: string,
-    readonly status: number,
-  ) {
+  readonly status: number
+  constructor(message: string, status: number) {
     super(message)
     this.name = 'LinkPreviewError'
+    this.status = status
   }
 }
 
@@ -64,6 +65,18 @@ const parseTitle = (html: string) => {
   const match = /<title[^>]*>([\s\S]*?)<\/title>/i.exec(html)
   return match?.[1] ? decodeHtmlEntities(stripTags(match[1])) : undefined
 }
+
+/** og:image 等相对地址 → 绝对地址（相对目标页解析，失败原样返回） */
+const toAbsoluteUrl = (value: string, base: URL) => {
+  try {
+    return new URL(value, base).toString()
+  } catch {
+    return value
+  }
+}
+
+/** 抓取响应体的大小上限（og 解析只需要 head，2MB 足够） */
+const MAX_BODY_BYTES = 2 * 1024 * 1024
 
 /**
  * 本地 IP 判定，替代 node:net 的 isIP。
@@ -157,7 +170,8 @@ export async function fetchLinkMetadata(queryValue: string): Promise<LinkPreview
       throw new LinkPreviewError('Blocked redirect target host', 400)
     }
 
-    const html = await response.text()
+    // 响应体限长：恶意/异常大页面不把 SSR 内存打爆（og 都在 head 里，2MB 足够）
+    const html = (await response.text()).slice(0, MAX_BODY_BYTES)
 
     const title =
       parseMetaContent(html, 'property', 'og:title') ||
@@ -168,9 +182,11 @@ export async function fetchLinkMetadata(queryValue: string): Promise<LinkPreview
       parseMetaContent(html, 'property', 'og:description') ||
       parseMetaContent(html, 'name', 'description') ||
       parseMetaContent(html, 'name', 'twitter:description')
-    const image =
+    const rawImage =
       parseMetaContent(html, 'property', 'og:image') ||
       parseMetaContent(html, 'name', 'twitter:image')
+    // 相对地址按最终 URL 解析成绝对地址：卡片 CSS 的 background-image 需要完整 URL
+    const image = rawImage ? toAbsoluteUrl(rawImage, finalUrl) : undefined
 
     return {
       title: decodeHtmlEntities(title),

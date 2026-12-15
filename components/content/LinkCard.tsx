@@ -1,17 +1,14 @@
 /**
- * LinkCard 链接卡片 —— 【脚手架自带：kami 扩展移植，可整组移除】
+ * LinkCard 链接卡片 —— 【脚手架自带：通用形态，可整组移除】
  *
- * kami 扩展能力移植（my-kami/src/components/common/KamiMarkdown/renderers/link-card.tsx
- * 的 App Router / SSR 直出版本）。
- *
- * 与 kami 的差异：kami 在客户端进入视口后才 fetch 卡片数据；本工程是纯 SSR 架构，
- * 数据由 lib/link-cards.ts 在 SSR 阶段预取后经 data 传入，组件只负责渲染。
+ * App Router / SSR 直出版本（形态参考 kami 的 link-card 渲染约定独立实现）。
+ * 数据由 lib/link-cards.ts 在 SSR 阶段预取后经 data 传入，组件只负责渲染；
  * 预取失败（data 为 null）时降级为朴素链接卡，保证可点击、不阻塞页面。
  *
  * 样式：脚手架不附带 CSS，本组件只输出 link-card 前缀类名的裸 DOM，
- * 由主题作者自带样式（原参考实现见 mx-Single 仓库 styles/link-card.css）。
+ * 由主题作者自带样式。
  *
- * 脚注自动识别只分 self / external 两种（与 kami 一致）；
+ * 脚注自动识别只分 self / external 两种；
  * gh 源仅支持手动组件用法：<LinkCard id="owner/repo" source="gh" />。
  */
 
