@@ -19,16 +19,15 @@
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@mx-space/api-client": "4.4.0",
-    "marked": "^12.0.0",
+    "@mx-space/api-client": "6.0.0",
+    "marked": "^18.4.2",
     "next": "^16.4.6",
-    "prismjs": "1.21.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "shiki": "^4.6.1"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",
-    "@types/prismjs": "1.26.0",
     "@types/react": "^19.2.7",
     "@types/react-dom": "^19.2.3",
     "eslint": "^9.39.5",
