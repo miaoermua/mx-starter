@@ -29,11 +29,11 @@ core 后台 → 配置与云函数 → 新建：引用 `theme`、名字 = `.env`
 ```
 app/          路由（22 个：页面 + 代理 core 的 API route）
 components/   组件（裸 DOM className，无样式）
-lib/api/      数据层：index 方法 / adapter 响应归一化 / config 连接配置 / mock 假数据
-lib/markdown.ts  marked 渲染管线（代码高亮 / TOC / 外链处理）
+lib/api/      数据层：index 方法 / http（SDK 6 统一 Client + 错误映射）/
+              adapter 响应归一化 / config 连接配置 / mock 假数据
+lib/markdown.ts  marked 18 渲染管线（TOC / 外链处理），代码高亮接 lib/highlight.ts
 app/api/link-preview + lib/link-cards + components/content/LinkCard
-              可选扩展（移植自 kami），不需要可整组删除
-public/vendor/prism.js  代码高亮运行时
+              可选扩展（链接卡片，通用形态），不需要可整组删除
 ```
 
 ## Markdown（按 core 语法标准实现）
@@ -45,11 +45,14 @@ public/vendor/prism.js  代码高亮运行时
 | `{GH@user}` `{TW@user}` `{TG@user}` | `<a class="mention">`                                   |
 | `::: gallery` … `:::`               | `<div class="container">` 图片组                        |
 | `::: banner {params}` … `:::`       | `<div class="container banner {params}">`               |
+| `::: info` 等提示容器 … `:::`       | `<div class="container info">`（info/success/warning/error/danger/note） |
+| `::: details 概要` … `:::`          | `<details><summary>` 折叠块                             |
+| `> [!NOTE]` 等 GitHub Alerts        | `<div class="alert alert-…">`（NOTE/TIP/IMPORTANT/WARNING/CAUTION） |
 | `![!图注](/img.jpg)`                | `<figure><img><figcaption>`                             |
 | ` ```mermaid `                      | `<pre class="mermaid">`                                 |
 | `[^1]: URL` + `[^1]`                | 链接卡片（脚手架自带扩展，可移除）                      |
 
-通用：标题自动加 `id="title-N"`，代码块带 `language-xxx` 供 Prism 高亮，站外链接自动 `target=_blank`。实现见 `lib/markdown-extensions.ts`。
+通用：标题自动加 `id="title-N"`，站外链接自动 `target=_blank`。代码块在 SSR 阶段由 shiki 高亮（双主题 CSS 变量，浏览器零高亮 JS），产物保持 `<pre><code class="language-xxx">` 形态，未注册语言降级为转义纯文本。实现见 `lib/markdown-extensions.ts`（语法）与 `lib/highlight.ts`（高亮），产物契约由 `tests/markdown-contract.test.mts` 锁定。
 
 ## 做新主题
 
@@ -67,4 +70,4 @@ GPL-3.0。
 
 ## 出处
 
-数据层与页面骨架来自 mx-Single 的 Mix Space 适配实践，本仓库按 core API v2 重新实现，未保留任何主题专属实现。LinkCard 能力移植自 [kami](https://github.com/mx-space/kami)。
+数据层与页面骨架来自 mx-Single 的 Mix Space 适配实践，本仓库按 core API v2 重新实现，未保留任何主题专属实现。LinkCard 的语法约定参考了 [kami](https://github.com/mx-space/kami)，实现为独立的通用形态（不接 core enrichment）。
