@@ -18,7 +18,7 @@ export default async function PagePage({ params }: { params: Promise<{ slug: str
 
   const [comments, aggregate] = await Promise.all([fetchComments(page.id, 1, 10), getAggregate()])
   const commentTotal = comments.pagination?.total ?? comments.items.length
-  const html = renderMarkdown(page.text)
+  const html = await renderMarkdown(page.text)
 
   return (
     <main>

@@ -1,15 +1,14 @@
 /**
- * API 客户端封装（v12.x，/api/v2，SDK 4.4.0）
+ * API 客户端封装（v12.x，/api/v2，SDK 6.0.0）
  *
- * SSR 侧统一走 fetch + 适配层，保证 UA 含 mx-space 绕过 SpiderGuard（R7）。
+ * SSR 侧统一经 lib/api/http.ts 走 SDK 通用 proxy（UA 含 mx-space 绕过
+ * SpiderGuard、访客 IP 注入、v2 扁平错误体映射都在那一层完成，见文件头注释）。
  * 客户端侧不直接调 core（避免暴露跨域与爬虫守卫问题），由 SSR 注水或 route handler 代理。
  *
  * 开发环境无 MX_CORE_URL 时走 mock（FRONTEND_PLAN S1 骨架阶段用假数据）。
  */
 
-import { headers } from 'next/headers'
-
-import { MX_CORE_URL, MX_SSR_UA, THEME_NAME, apiUrl, hasCore } from './config'
+import { THEME_NAME, hasCore } from './config'
 import {
   adaptCategory,
   adaptComment,
@@ -40,6 +39,7 @@ import {
   type Tag,
   type TimelineItem,
 } from './adapter'
+import { NotFoundError, apiGet } from './http'
 import {
   mockAggregate,
   mockPosts,
@@ -52,48 +52,28 @@ import {
   mockSays,
   mockRecently,
 } from './mock'
-import { classifyNoteResponse, type NoteAccess } from './note-access'
-import { ipForwardHeaders } from './proxy'
+import { classifyNoteAccess, type NoteAccess } from './note-access'
 
 /**
- * SSR fetch 专用 headers。
+ * 通用 GET：SSR 直接打 core，返回原始 JSON body（不解信封、不改字段命名）。
  *
- * core 的 IP 判定直接读 `x-forwarded-for` / `x-real-ip`，SSR 请求如果不带访客 IP，
- * `liked`（详情页点赞态）、按 IP 去重的阅读数都会落到服务器 IP 上。
- *
- * IP 的取值规则与 route handler 共用 `ipForwardHeaders`（按可信代理层数从链条右侧取），
- * 不把浏览器可伪造的 `x-forwarded-for` 原样透传。
+ * 错误语义（lib/api/http.ts 的 mapResponseError）：
+ * - 404 / 「id|nid 非法」的 422 → NotFoundError，调用方按 null 兜底（等价旧「4xx 返回 null」）；
+ * - 其余 4xx / 5xx（含 WAF 403、参数错误 422）→ ApiError 冒泡，**不吞掉**——
+ *   那会把 Core 故障伪装成内容不存在；
+ * - 传输层失败（DNS / 超时 / 连接被拒）→ NetworkError 冒泡，同样不得降级成 404。
  */
-async function ssrHeaders(): Promise<Record<string, string>> {
-  const out: Record<string, string> = {
-    'User-Agent': MX_SSR_UA,
-    Accept: 'application/json',
-  }
-  try {
-    // Next 15 起 headers() 返回 Promise，同步取会被当作在请求作用域外访问
-    Object.assign(out, ipForwardHeaders(await headers()))
-  } catch {
-    // 构建期（无请求上下文）取不到 headers，忽略即可
-  }
-  return out
-}
-
-/** 通用 GET：SSR 直接打 core，返回原始 JSON */
-async function get<T>(path: string): Promise<T> {
+async function get<T>(path: string): Promise<T | null> {
   if (!hasCore()) {
     // 开发环境无 core，返回 null 由调用方走 mock
-    return null as T
+    return null
   }
-  const res = await fetch(apiUrl(path), {
-    headers: await ssrHeaders(),
-    cache: 'no-store',
-  })
-  if (!res.ok) {
-    // 4xx 返回 null，由调用方走兜底而非抛 500
-    if (res.status >= 400 && res.status < 500) return null as T
-    throw new Error(`API ${path} returned ${res.status}`)
+  try {
+    return await apiGet<T>(path)
+  } catch (error) {
+    if (error instanceof NotFoundError) return null
+    throw error
   }
-  return res.json() as Promise<T>
 }
 
 /* ---------- 聚合根 ---------- */
@@ -111,8 +91,8 @@ export interface AggregateData {
 
 export async function fetchAggregate(themeName = THEME_NAME): Promise<AggregateData> {
   if (!hasCore()) return mockAggregate
-  const raw = await get<Record<string, unknown>>(`/aggregate?theme=${themeName}`)
-  const a = camelKeys<Record<string, unknown>>(raw)
+  const raw = await get<Record<string, unknown>>(`aggregate?theme=${themeName}`)
+  const a = camelKeys<Record<string, unknown>>(raw ?? {})
   return {
     user: a.user as AggregateData['user'],
     seo: a.seo as AggregateData['seo'],
@@ -131,7 +111,7 @@ export async function fetchSnippet(
   name: string,
 ): Promise<Record<string, unknown> | null> {
   if (!hasCore()) return null
-  const raw = await get<Record<string, unknown>>(`/snippets/${refType}/${name}`)
+  const raw = await get<Record<string, unknown>>(`snippets/${refType}/${name}`)
   if (!raw) return null
   // core v12.x 直接返回 snippet 内容本身（可能是 JSON 对象，也可能是纯字符串）；
   // 旧版本是 { data: {...} } 信封，两者都兼容
@@ -153,7 +133,7 @@ export async function fetchPosts(page = 1, size = 10): Promise<PostsListResult> 
     return { items: mockPosts }
   }
   // truncate：core 会把 text 截断到指定长度，列表只需要摘要，避免整篇正文（含 Lexical 树）过网
-  const raw = await get<unknown>(`/posts?page=${page}&size=${size}&truncate=200`)
+  const raw = await get<unknown>(`posts?page=${page}&size=${size}&truncate=200`)
   const items = unwrap<Record<string, unknown>[]>(raw).map(adaptPost)
   const pagination = parsePagination(
     (raw as Record<string, unknown>)?.pagination as Record<string, unknown>,
@@ -165,7 +145,7 @@ export async function fetchPostDetail(category: string, slug: string): Promise<P
   if (!hasCore()) {
     return mockPostDetail
   }
-  const raw = await get<Record<string, unknown>>(`/posts/${category}/${slug}`)
+  const raw = await get<Record<string, unknown>>(`posts/${category}/${slug}`)
   if (!raw) return null
   return adaptPostDetail(raw)
 }
@@ -188,7 +168,7 @@ export interface PageSummary {
 export async function fetchPages(): Promise<PageSummary[]> {
   if (!hasCore()) return [{ title: '关于', slug: 'about' }]
   // select 让 core 跳过正文（列表只需要标题与 slug）
-  const raw = await get<unknown>('/pages?size=50&select=title,slug')
+  const raw = await get<unknown>('pages?size=50&select=title,slug')
   if (!raw) return []
   const arr = unwrap<Record<string, unknown>[]>(raw)
   if (!Array.isArray(arr)) return []
@@ -204,7 +184,7 @@ export async function fetchPage(slug: string): Promise<PageDetail | null> {
   if (!hasCore()) {
     return mockPage(slug)
   }
-  const raw = await get<Record<string, unknown>>(`/pages/slug/${slug}`)
+  const raw = await get<Record<string, unknown>>(`pages/slug/${slug}`)
   if (!raw) return null
   return adaptPage(raw)
 }
@@ -213,7 +193,7 @@ export async function fetchPage(slug: string): Promise<PageDetail | null> {
 
 export async function fetchCategories(): Promise<Category[]> {
   if (!hasCore()) return mockCategories
-  const raw = await get<unknown>('/categories')
+  const raw = await get<unknown>('categories')
   return unwrap<Record<string, unknown>[]>(raw).map(adaptCategory)
 }
 
@@ -226,7 +206,7 @@ export async function fetchTags(): Promise<Tag[]> {
       count: mockPosts.filter((p) => p.tags?.includes(name)).length,
     }))
   }
-  const raw = await get<unknown>('/categories?type=tag')
+  const raw = await get<unknown>('categories?type=tag')
   return unwrap<Record<string, unknown>[]>(raw).map(adaptTag)
 }
 
@@ -250,7 +230,7 @@ export async function fetchCategoryDetail(slug: string): Promise<CategoryDetail 
       posts: mockPosts.filter((p) => p.categorySlug === slug),
     }
   }
-  const raw = await get<Record<string, unknown>>(`/categories/${encodeURIComponent(slug)}`)
+  const raw = await get<Record<string, unknown>>(`categories/${encodeURIComponent(slug)}`)
   if (!raw) return null
   const data = (raw.data ?? raw) as Record<string, unknown>
   const children = Array.isArray(data.children) ? (data.children as Record<string, unknown>[]) : []
@@ -268,7 +248,7 @@ export async function fetchPostsByTag(tag: string): Promise<PostSummary[]> {
   if (!hasCore()) {
     return mockPosts.filter((p) => p.tags?.includes(tag))
   }
-  const raw = await get<Record<string, unknown>>(`/categories/${encodeURIComponent(tag)}?tag=true`)
+  const raw = await get<Record<string, unknown>>(`categories/${encodeURIComponent(tag)}?tag=true`)
   if (!raw) return []
   const arr = Array.isArray(raw.data) ? (raw.data as Record<string, unknown>[]) : []
   return arr.map(adaptPost).filter((p) => p.isPublished !== false)
@@ -285,7 +265,7 @@ export async function fetchComments(
     return { items: mockComments }
   }
   // ref 由路径里的 refId 决定，GET 不需要 ref 参数；sort 默认 pinned（置顶优先）
-  const raw = await get<unknown>(`/comments/ref/${refId}?page=${page}&size=${size}`)
+  const raw = await get<unknown>(`comments/ref/${refId}?page=${page}&size=${size}`)
   if (!raw) return { items: [] }
   const unwrapped = unwrap<Record<string, unknown>[]>(raw)
   const items = (Array.isArray(unwrapped) ? unwrapped : []).map(adaptComment)
@@ -300,7 +280,7 @@ export async function fetchComments(
 
 export async function fetchFriends(): Promise<FriendLink[]> {
   if (!hasCore()) return mockFriends
-  const raw = await get<unknown>('/links/all')
+  const raw = await get<unknown>('links/all')
   return unwrap<Record<string, unknown>[]>(raw).map(adaptFriend)
 }
 
@@ -314,20 +294,15 @@ export async function fetchNoteWithAccess(nid: string, password?: string): Promi
     return { note: mockNote, locked: false, reason: 'ok' }
   }
   const qs = password ? `?password=${encodeURIComponent(password)}` : ''
-  // 这里需要区分 403（加密日记）、404 与基础设施故障，不能复用 get() 的 null 兜底。
-  // 403 还要再看业务码（14000）才算密码问题，see lib/api/note-access.ts
-  let res: Response
+  // 这里需要区分 403（加密日记）、404 与基础设施故障，不能吞错降级：
+  // mapResponseError 的抛错分类（PasswordRequiredError / NotFoundError / ApiError /
+  // NetworkError）就是 lib/api/note-access.ts 的判据，见 classifyNoteAccess
   try {
-    res = await fetch(apiUrl(`/notes/nid/${nid}${qs}`), {
-      headers: await ssrHeaders(),
-      cache: 'no-store',
-    })
-  } catch {
-    // 网络错误（DNS / 连接被拒 / 超时）不是「日记不存在」，归入 error
-    return { note: null, locked: false, reason: 'error' }
+    const body = await apiGet<Record<string, unknown>>(`notes/nid/${nid}${qs}`)
+    return classifyNoteAccess(body)
+  } catch (error) {
+    return classifyNoteAccess(error)
   }
-  const body = await res.json().catch(() => null)
-  return classifyNoteResponse(res.status, body)
 }
 
 export async function fetchNote(nid: string, password?: string): Promise<Note | null> {
@@ -336,7 +311,7 @@ export async function fetchNote(nid: string, password?: string): Promise<Note | 
 
 export async function fetchNotes(size = 10): Promise<Note[]> {
   if (!hasCore()) return [mockNote]
-  const raw = await get<unknown>(`/notes?size=${size}`)
+  const raw = await get<unknown>(`notes?size=${size}`)
   return unwrap<Record<string, unknown>[]>(raw).map(adaptNote)
 }
 
@@ -344,7 +319,7 @@ export async function fetchNotes(size = 10): Promise<Note[]> {
 
 export async function fetchSays(size = 10): Promise<Say[]> {
   if (!hasCore()) return mockSays
-  const raw = await get<unknown>(`/says?size=${size}`)
+  const raw = await get<unknown>(`says?size=${size}`)
   return unwrap<Record<string, unknown>[]>(raw).map(adaptSay)
 }
 
@@ -353,7 +328,7 @@ export async function fetchSays(size = 10): Promise<Say[]> {
 /** 项目列表：GET /projects（core v12.x 新增模块，访客可读） */
 export async function fetchProjects(size = 50): Promise<Project[]> {
   if (!hasCore()) return []
-  const raw = await get<unknown>(`/projects?size=${size}`)
+  const raw = await get<unknown>(`projects?size=${size}`)
   return unwrap<Record<string, unknown>[]>(raw).map(adaptProject)
 }
 
@@ -361,7 +336,7 @@ export async function fetchProjects(size = 50): Promise<Project[]> {
 
 export async function fetchRecently(size = 10): Promise<Recently[]> {
   if (!hasCore()) return mockRecently
-  const raw = await get<unknown>(`/recently?size=${size}`)
+  const raw = await get<unknown>(`recently?size=${size}`)
   return unwrap<Record<string, unknown>[]>(raw).map(adaptRecently)
 }
 
@@ -406,7 +381,7 @@ export async function fetchTimeline(
   if (options.year) params.set('year', String(options.year))
   if (options.sort) params.set('sort', String(options.sort))
   const qs = params.toString()
-  const raw = await get<unknown>(`/aggregate/timeline${qs ? `?${qs}` : ''}`)
+  const raw = await get<unknown>(`aggregate/timeline${qs ? `?${qs}` : ''}`)
   if (!raw) return []
   const data = (raw as Record<string, unknown>)?.data as Record<string, unknown> | undefined
   const posts = (data?.posts as Record<string, unknown>[]) || []
@@ -428,7 +403,7 @@ export async function fetchSearch(keyword: string): Promise<PostSummary[]> {
       (p) => p.title.toLowerCase().includes(kw) || (p.summary || '').toLowerCase().includes(kw),
     )
   }
-  const raw = await get<unknown>(`/search/post?keyword=${encodeURIComponent(keyword)}`)
+  const raw = await get<unknown>(`search/post?keyword=${encodeURIComponent(keyword)}`)
   const arr = unwrap<Record<string, unknown>[]>(raw)
   return (Array.isArray(arr) ? arr : []).map((item) => {
     const post = adaptPost(item)
@@ -480,7 +455,7 @@ export async function fetchAdjacentPosts(
   if (idx === -1) return { prev: null, next: null }
   return {
     prev: idx > 0 ? items[idx - 1] : null,
-    next: idx < items.length - 1 ? items[idx + 1] : null,
+    next: idx >= 0 && idx < items.length - 1 ? items[idx + 1] : null,
   }
 }
 
@@ -492,7 +467,7 @@ export async function fetchAdjacentPosts(
  */
 export async function fetchRecentPosts(size = 6): Promise<PostSummary[]> {
   if (!hasCore()) return mockPosts.slice(0, size)
-  const raw = await get<unknown>(`/posts?size=${size}&sortBy=createdAt&sortOrder=desc&truncate=200`)
+  const raw = await get<unknown>(`posts?size=${size}&sortBy=createdAt&sortOrder=desc&truncate=200`)
   if (!raw) return []
   const unwrapped = unwrap<Record<string, unknown>[]>(raw)
   return (Array.isArray(unwrapped) ? unwrapped : []).map(adaptPost)
@@ -501,7 +476,7 @@ export async function fetchRecentPosts(size = 6): Promise<PostSummary[]> {
 /** 热门文章：GET /aggregate/top 按阅读量排序，返回 { posts, notes } */
 export async function fetchHotPosts(size = 6): Promise<PostSummary[]> {
   if (!hasCore()) return mockPosts.slice(0, size)
-  const raw = await get<Record<string, unknown>>(`/aggregate/top?size=${size}`)
+  const raw = await get<Record<string, unknown>>(`aggregate/top?size=${size}`)
   if (!raw) return []
   const posts = (raw.data ?? raw) as Record<string, unknown>
   const arr = Array.isArray(posts.posts) ? (posts.posts as Record<string, unknown>[]) : []
@@ -529,7 +504,7 @@ export async function fetchRecentComments(): Promise<RecentComment[]> {
       content: c.content,
     }))
   }
-  const raw = await get<Record<string, unknown>>('/activity/recent')
+  const raw = await get<Record<string, unknown>>('activity/recent')
   if (!raw) return []
   const payload = (raw.data ?? raw) as Record<string, unknown>
   const arr = Array.isArray(payload.comment) ? (payload.comment as Record<string, unknown>[]) : []
@@ -556,7 +531,14 @@ export async function fetchRecentComments(): Promise<RecentComment[]> {
   })
 }
 
-export { hasCore, MX_CORE_URL, THEME_NAME }
+export { hasCore, THEME_NAME }
+export {
+  ApiError,
+  NetworkError,
+  NotFoundError,
+  PasswordRequiredError,
+  NOTE_FORBIDDEN_CODE,
+} from './http'
 export type {
   Comment,
   Category,

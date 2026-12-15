@@ -75,8 +75,6 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <Header aggregate={agg} pages={pages} />
         {children}
         <Footer aggregate={agg} />
-        {/* Prism 高亮（路由变更后由 ThemeRuntime 重跑） */}
-        <script src="/vendor/prism.js" defer />
         {/* 运行时效果：菜单/搜索/夜间切换/返回顶部/评论高亮等 */}
         <ThemeRuntime />
         {/* 图片灯箱 */}

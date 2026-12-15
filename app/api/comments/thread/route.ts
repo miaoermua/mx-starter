@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
 import { adaptComment, buildReplyTree } from '@/lib/api/adapter'
-import { MX_CORE_URL, apiUrl } from '@/lib/api/config'
-import { proxyHeaders } from '@/lib/api/proxy'
+import { MX_CORE_URL } from '@/lib/api/config'
+import { proxyRequest } from '@/lib/api/http'
 
 /**
  * 长评论线程补齐 route
@@ -10,6 +10,8 @@ import { proxyHeaders } from '@/lib/api/proxy'
  * 中间的回复要通过 GET /comments/thread/:rootCommentId?cursor= 逐批取。
  *
  * GET /api/comments/thread?rootId=xxx&cursor=yyy
+ *
+ * 转发经 lib/api/http.ts 的 SDK proxy 出口（UA / 访客 IP 注入与 SSR 同规则）。
  */
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url)
@@ -28,27 +30,21 @@ export async function GET(request: NextRequest) {
   const qs = new URLSearchParams({ size })
   if (cursor) qs.set('cursor', cursor)
 
-  const res = await fetch(apiUrl(`/comments/thread/${rootId}?${qs}`), {
-    headers: proxyHeaders(request),
-    cache: 'no-store',
-  })
+  const { status, body: raw } = await proxyRequest('GET', `comments/thread/${rootId}?${qs}`)
 
-  if (!res.ok) {
-    return NextResponse.json(
-      { error: 'upstream error', status: res.status },
-      { status: res.status },
-    )
+  if (status < 200 || status >= 300) {
+    return NextResponse.json({ error: 'upstream error', status }, { status })
   }
 
-  const raw = (await res.json()) as Record<string, unknown>
-  const replies = Array.isArray(raw.replies)
-    ? (raw.replies as Record<string, unknown>[]).map(adaptComment)
+  const payload = (raw ?? {}) as Record<string, unknown>
+  const replies = Array.isArray(payload.replies)
+    ? (payload.replies as Record<string, unknown>[]).map(adaptComment)
     : []
 
   return NextResponse.json({
     items: buildReplyTree(replies, rootId),
-    nextCursor: raw.nextCursor ?? null,
-    remaining: raw.remaining ?? 0,
-    done: Boolean(raw.done),
+    nextCursor: payload.nextCursor ?? null,
+    remaining: payload.remaining ?? 0,
+    done: Boolean(payload.done),
   })
 }

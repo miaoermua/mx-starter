@@ -1,23 +1,61 @@
 /**
- * Markdown 渲染管线
+ * Markdown 渲染管线（marked 18，服务端）
  *
- * 语法能力见 lib/markdown-extensions.ts（mx 标准扩展 + 通用渲染器覆盖）。
+ * 语法能力见 lib/markdown-extensions.ts（mx 标准扩展 + marked 18 token 签名的渲染器覆盖）。
+ * 代码高亮走 marked 18 的 async walker：代码 token 在 walkTokens 阶段经
+ * lib/highlight.ts（shiki）预渲染成 HTML 挂在 token 上，renderer.code 直接透传，
+ * 产物保持 `<pre><code class="language-xxx">` 形态（浏览器零高亮 JS）。
+ *
+ * 渲染是异步的（marked async 实例），调用方必须 await。
  * 本文件只负责：调用渲染实例、链接卡片分段（脚手架自带，可整组移除）。
  */
 
-import { createMarked } from './markdown-extensions'
+import { createMarked, escapeHtml } from './markdown-extensions'
+import { highlightBlock } from './highlight'
 import { extractFootnoteCards, type LinkCardRef } from './link-cards'
 import { extractHeadings, firstLevel, type TocHeading } from './toc'
 
 // TOC 纯函数已拆到 ./toc（客户端 ArticleTree 直接用，避免把本模块的
-// marked / link-preview 链打进浏览器）。这里 re-export 保持既有引用可用。
+// marked / link-preview / shiki 链打进浏览器）。这里 re-export 保持既有引用可用。
 export { extractHeadings, firstLevel }
 export type { TocHeading }
 
-/** 渲染 Markdown 为 HTML（每次调用独立实例，标题序号从 1 开始） */
-export function renderMarkdown(text: string): string {
+/** 代码 token 上挂预渲染 HTML 的私有字段（walkTokens 写入、renderer 读取） */
+type CodeTokenWithHtml = { type: string; lang?: string; text: string; renderedHtml?: string }
+
+/**
+ * 渲染 Markdown 为 HTML（每次调用独立实例，标题序号从 1 开始）。
+ *
+ * mermaid 保持旧产物 `<pre class="mermaid">`（渲染交主题客户端补水）；
+ * 其余代码块交 shiki（未注册语言 / 无语言降级为转义纯文本，产物形态不变）。
+ */
+export async function renderMarkdown(text: string): Promise<string> {
   if (!text) return ''
-  const html = createMarked().parse(text)
+
+  const instance = createMarked({ async: true })
+  instance.use({
+    walkTokens(token) {
+      if (token.type !== 'code') return
+      const code = token as unknown as CodeTokenWithHtml
+      if (/^mermaid\b/i.test((code.lang ?? '').trim())) return
+      // 异步 walker：marked 会 await 这个 promise 再继续渲染
+      return highlightBlock(code.text, code.lang).then((html) => {
+        code.renderedHtml = html
+      })
+    },
+    renderer: {
+      code(token) {
+        const code = token as unknown as CodeTokenWithHtml
+        if (/^mermaid\b/i.test((code.lang ?? '').trim())) {
+          return `<pre class="mermaid">${escapeHtml(code.text)}</pre>`
+        }
+        // walkTokens 阶段已预渲染；同步兜底（理论上不会走到）保持旧形态
+        return code.renderedHtml ?? `<pre><code>${escapeHtml(code.text)}</code></pre>`
+      },
+    },
+  })
+
+  const html = await instance.parse(text)
   return typeof html === 'string' ? html : ''
 }
 
@@ -37,9 +75,9 @@ export interface MarkdownSegmentsResult {
  * 实现：extractFootnoteCards 把引用替换为占位注释（独占段落，marked 按 html block
  * 原样透传），渲染后按注释 split 成段。无卡片时单段 html，输出与 renderMarkdown 一致。
  */
-export function renderMarkdownSegments(text: string): MarkdownSegmentsResult {
+export async function renderMarkdownSegments(text: string): Promise<MarkdownSegmentsResult> {
   const { body, cards } = extractFootnoteCards(text)
-  const html = renderMarkdown(body)
+  const html = await renderMarkdown(body)
   if (!cards.length) {
     return { segments: [{ type: 'html', html }], cards }
   }

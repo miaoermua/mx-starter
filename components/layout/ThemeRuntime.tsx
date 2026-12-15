@@ -7,7 +7,7 @@ import { useEffect } from 'react'
  * 运行时效果
  *
  * 通用站点交互：菜单折叠、搜索展开、明暗切换（body.dark + cookie 防闪屏）、
- * 返回顶部、Prism 高亮重跑、评论 @ 引用高亮。
+ * 返回顶部、评论 @ 引用高亮（代码高亮已在 SSR 阶段由 shiki 完成，无客户端重跑）。
  * 必须在路由变更 / 正文就绪后重新绑定，卸载时清理监听（SPA 陷阱），
  * 所以挂在 layout.tsx 并以 usePathname() 作为 effect 依赖。
  * 与具体主题样式解耦：只切换 className，样式由主题作者实现。
@@ -74,13 +74,6 @@ export function ThemeRuntime() {
     return () => {
       window.removeEventListener('scroll', onScroll)
       toTop.removeEventListener('click', onClick)
-    }
-  }, [pathname])
-
-  // 5. Prism 高亮（路由变更后重跑）
-  useEffect(() => {
-    if (typeof window !== 'undefined' && (window as any).Prism) {
-      ;(window as any).Prism.highlightAll()
     }
   }, [pathname])
 

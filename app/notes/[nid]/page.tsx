@@ -53,7 +53,7 @@ export default async function NotePage({
 
   const [comments, aggregate] = await Promise.all([fetchComments(note.id, 1, 10), getAggregate()])
   const commentTotal = comments.pagination?.total ?? comments.items.length
-  const html = renderMarkdown(note.content)
+  const html = await renderMarkdown(note.content)
 
   return (
     <main>

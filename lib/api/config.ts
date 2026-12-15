@@ -2,7 +2,7 @@
  * mx core 连接配置（v12.x 单分支定案，COMPATIBILITY.md 第 2 节）
  *
  * - 前缀固定 /api/v2
- * - SDK 4.4.0
+ * - SDK 6.0.0
  * - SSR 请求必须带含 mx-space 的 UA，否则被 SpiderGuard 拦截（R7）
  */
 

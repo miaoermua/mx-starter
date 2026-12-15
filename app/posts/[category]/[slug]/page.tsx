@@ -33,7 +33,7 @@ export default async function PostPage({
   if (!post) notFound()
 
   // 链接卡片（脚手架自带：kami 扩展移植）：脚注解析 + SSR 并发预取，失败降级为朴素链接卡
-  const { segments, cards } = renderMarkdownSegments(post.text)
+  const { segments, cards } = await renderMarkdownSegments(post.text)
   const cardData = cards.length > 0 ? await resolveLinkCards(cards) : new Map<string, null>()
   const modified = post.modified ? new Date(post.modified) : null
   const showStaleWarning = modified && Date.now() - modified.getTime() >= 15552000000
