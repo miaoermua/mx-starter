@@ -19,7 +19,7 @@
     "verify": "pnpm typecheck && pnpm lint && pnpm test && pnpm build"
   },
   "dependencies": {
-    "@mx-space/api-client": "6.0.0",
+    "@mx-space/api-client": "6.3.0",
     "marked": "^18.4.2",
     "next": "^16.4.6",
     "react": "^19.3.1",
